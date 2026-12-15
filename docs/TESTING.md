@@ -1,6 +1,6 @@
 # Testing
 
-`ExShopifyApp.Testing` signs session tokens, webhooks and app proxy queries the way
+`ExShopifyApp.Testing` signs session tokens, webhooks, events and app proxy queries the way
 Shopify does. Your tests send these requests through the real plugs, so a test
 covers the authentication of the route as well as its logic.
 
@@ -88,6 +88,25 @@ body_reader: {ExShopifyApp.Web.CacheBodyReader, :read_body, []}
 
 To build the headers yourself, use `ExShopifyApp.Testing.webhook_hmac/2`. It returns
 only the signature.
+
+## Events
+
+`ExShopifyApp.Testing.put_event_headers/3` does the same for an
+[Events](https://shopify.dev/docs/apps/build/events) delivery, whose headers have no
+`x-` prefix. The route needs `ExShopifyApp.Plugs.Hmac` with `scheme: :event`:
+
+```elixir
+test "handles a customer update", %{conn: conn} do
+  body = JSON.encode!(%{"topic" => "Customer", "action" => "update"})
+
+  conn =
+    conn
+    |> put_event_headers(body, shopify_domain: shop_domain(), topic: "Customer", action: "update")
+    |> post("/events", body)
+
+  assert response(conn, 200)
+end
+```
 
 ## App proxy
 

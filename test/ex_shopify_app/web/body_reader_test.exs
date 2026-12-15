@@ -29,6 +29,16 @@ defmodule ExShopifyApp.Web.CacheBodyReaderTest do
     assert conn.assigns.raw_body == [~s({"id":1})]
   end
 
+  test "caches the raw event body" do
+    conn =
+      conn(:post, "/events", ~s({"topic":"Customer"}))
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("shopify-hmac-sha256", "hmac")
+      |> parse()
+
+    assert conn.assigns.raw_body == [~s({"topic":"Customer"})]
+  end
+
   test "raises RequestTooLargeError for a webhook body over the limit" do
     error =
       assert_raise Plug.Parsers.RequestTooLargeError, fn ->

@@ -11,6 +11,7 @@ defmodule ExShopifyApp.Testing do
   | `admin_session_token/2` | `ExShopifyApp.Plugs.AdminAuth` |
   | `extension_session_token/2` | `ExShopifyApp.Plugs.ExtensionAuth` |
   | `put_webhook_headers/3` | `ExShopifyApp.Plugs.Hmac` with `scheme: :webhook` |
+  | `put_event_headers/3` | `ExShopifyApp.Plugs.Hmac` with `scheme: :event` |
   | `app_proxy_query/3` | `ExShopifyApp.Plugs.Hmac` with `scheme: :app_proxy` |
 
   Give `secret: secret` to sign with another secret, for example to test a rejected
@@ -21,9 +22,10 @@ defmodule ExShopifyApp.Testing do
   """
 
   alias ExShopifyApp.AccessToken
+  alias ExShopifyApp.Plugs.Hmac
   alias Plug.Conn
 
-  @schemes [:webhook, :app_proxy]
+  @schemes [:webhook, :event, :app_proxy]
 
   @doc """
   Returns a new `{shop}.myshopify.com` domain that `ExShopifyApp.Shop.valid_domain?/1`
@@ -142,7 +144,7 @@ defmodule ExShopifyApp.Testing do
   end
 
   @doc """
-  Returns the base64 `x-shopify-hmac-sha256` signature of a webhook `body`.
+  Returns the base64 signature of a webhook or event `body`.
 
   ## Options
 
@@ -188,14 +190,52 @@ defmodule ExShopifyApp.Testing do
   """
   @spec put_webhook_headers(Conn.t(), iodata(), keyword()) :: Conn.t()
   def put_webhook_headers(%Conn{} = conn, body, opts \\ []) do
-    headers =
-      [
-        {"content-type", "application/json"},
-        {"x-shopify-hmac-sha256", webhook_hmac(body, opts)},
-        {"x-shopify-shop-domain", opts[:shopify_domain]},
-        {"x-shopify-topic", opts[:topic]}
-      ]
+    put_headers(conn, [
+      {"content-type", "application/json"},
+      {"x-shopify-hmac-sha256", webhook_hmac(body, opts)},
+      {"x-shopify-shop-domain", opts[:shopify_domain]},
+      {"x-shopify-topic", opts[:topic]}
+    ])
+  end
 
+  @doc """
+  Puts the headers of a Shopify Events delivery with `body` on `conn`: `content-type`,
+  `shopify-hmac-sha256`, and the headers that the options set.
+
+  Send `body` unchanged as the request body, through a `Plug.Parsers` that reads it
+  with `ExShopifyApp.Web.CacheBodyReader`.
+
+  ## Options
+
+    * `:shopify_domain` - sets `shopify-shop-domain`, which
+      `ExShopifyApp.Plugs.AssignShop` reads with `type: :header`.
+    * `:topic` - sets `shopify-topic`, for example `"Customer"`.
+    * `:action` - sets `shopify-action`: `"create"`, `"update"` or `"delete"`.
+    * `:handle` - sets `shopify-handle`, the handle of the subscription.
+    * `:secret` - signs with this secret. Defaults to `ExShopifyApp.api_secret/0`.
+
+  ## Examples
+
+      iex> conn =
+      ...>   Plug.Test.conn(:post, "/events")
+      ...>   |> ExShopifyApp.Testing.put_event_headers("{}", topic: "Customer", action: "update")
+      iex> Plug.Conn.get_req_header(conn, "shopify-topic")
+      ["Customer"]
+
+  """
+  @spec put_event_headers(Conn.t(), iodata(), keyword()) :: Conn.t()
+  def put_event_headers(%Conn{} = conn, body, opts \\ []) do
+    put_headers(conn, [
+      {"content-type", "application/json"},
+      {"shopify-hmac-sha256", webhook_hmac(body, opts)},
+      {"shopify-shop-domain", opts[:shopify_domain]},
+      {"shopify-topic", opts[:topic]},
+      {"shopify-action", opts[:action]},
+      {"shopify-handle", opts[:handle]}
+    ])
+  end
+
+  defp put_headers(conn, headers) do
     Enum.reduce(headers, conn, fn
       {_header, nil}, conn -> conn
       {header, value}, conn -> Conn.put_req_header(conn, header, value)
@@ -276,8 +316,8 @@ defmodule ExShopifyApp.Testing do
   end
 
   @doc """
-  Marks `conn` as verified by `ExShopifyApp.Plugs.Hmac` with `scheme`, `:webhook`
-  or `:app_proxy`.
+  Marks `conn` as verified by `ExShopifyApp.Plugs.Hmac` with `scheme`, `:webhook`,
+  `:event` or `:app_proxy`.
 
   ## Examples
 
@@ -286,7 +326,7 @@ defmodule ExShopifyApp.Testing do
       :webhook
 
   """
-  @spec put_hmac_verified(Conn.t(), :webhook | :app_proxy) :: Conn.t()
+  @spec put_hmac_verified(Conn.t(), Hmac.scheme()) :: Conn.t()
   def put_hmac_verified(%Conn{} = conn, scheme) when scheme in @schemes do
     Conn.put_private(conn, :ex_shopify_app_hmac, scheme)
   end

@@ -8,16 +8,18 @@ defmodule ExShopifyApp.Web.CacheBodyReader do
   # There's no max body size for webhooks, so we'll set a default of 10MB
   @ten_mb 10_485_760
 
+  @signature_headers ["x-shopify-hmac-sha256", "shopify-hmac-sha256"]
+
   @doc """
   Read and "cache" the body.
   Store the body in the `assigns` under the `:raw_body` key.
 
-  For a webhook, `:length` defaults to 10 MB; a `:length` given to `Plug.Parsers`
+  For a webhook or an event, `:length` defaults to 10 MB; a `:length` given to `Plug.Parsers`
   overrides it. Returns `{:more, partial, conn}` without caching it when the body exceeds
   `:length`; `Plug.Parsers` then raises `Plug.Parsers.RequestTooLargeError` (413).
   """
   def read_body(%Conn{} = conn, opts) do
-    if is_webhook_request?(conn) do
+    if signed_body?(conn) do
       # https://hexdocs.pm/plug/1.16.1/Plug.Parsers.html#module-custom-body-reader
       opts = Keyword.merge([length: @ten_mb], opts)
 
@@ -30,10 +32,7 @@ defmodule ExShopifyApp.Web.CacheBodyReader do
     end
   end
 
-  defp is_webhook_request?(%Conn{} = conn) do
-    case Conn.get_req_header(conn, "x-shopify-hmac-sha256") do
-      [_hmac] -> true
-      _ -> false
-    end
+  defp signed_body?(%Conn{} = conn) do
+    Enum.any?(@signature_headers, &match?([_hmac], Conn.get_req_header(conn, &1)))
   end
 end
