@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_4d024853320cb1::t_19863c3085684e 10-18
+README.md
+  s_4d024853320cb1::t_90413490244677 219
+docs/TESTING.md
+  s_4d024853320cb1::t_fef4c2b72cd0eb 3,92-110
+lib/ex_shopify_app/plugs/assign_shop.ex
+  s_4d024853320cb1::t_a28525f193f0fb 13-15,49-52,88-91
+lib/ex_shopify_app/plugs/hmac.ex
+  s_4d024853320cb1::t_4ef74436c90de3 14-16,33-35,87,139-141,171-189
+lib/ex_shopify_app/testing.ex
+  s_4d024853320cb1::t_be7c166c45f121 14,25,28,147,193-236,238,319-320,329
+lib/ex_shopify_app/web/body_reader.ex
+  s_4d024853320cb1::t_e1f222a3cd2ef0 11-12,17,22,35-36
+test/ex_shopify_app/plugs/assign_shop_test.exs
+  s_4d024853320cb1::t_85af58268011e5 23-47,133
+test/ex_shopify_app/plugs/hmac_test.exs
+  s_4d024853320cb1::t_50f7d812a6eb1a 90-115,260-266
+test/ex_shopify_app/testing_test.exs
+  s_4d024853320cb1::t_6be38fd7c10b7f 26-39,128-160
+test/ex_shopify_app/web/body_reader_test.exs
+  s_4d024853320cb1::t_2329dcfb86ec3b 32-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "82040426276705bc133067b9591991d0e284f762",
+  "prompts": {},
+  "sessions": {
+    "s_4d024853320cb1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f8f17929-6694-47e0-a0b1-281f1bc937cc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "NexPB <1289189+NexPB@users.noreply.github.com>"
+    }
+  }
+}
