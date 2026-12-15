@@ -1,0 +1,19 @@
+mix.lock
+  s_483026f94497df::t_98ffb7e3b0abe3 2-3,10,16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "04a64210cd20107744b3e3063d49e75d2e5328f2",
+  "prompts": {},
+  "sessions": {
+    "s_483026f94497df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d90a9b29-1788-4cfe-b507-d069fe9c6fcb",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "NexPB <1289189+NexPB@users.noreply.github.com>"
+    }
+  }
+}
