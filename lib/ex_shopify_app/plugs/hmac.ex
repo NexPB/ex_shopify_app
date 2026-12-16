@@ -32,6 +32,8 @@ defmodule ExShopifyApp.Plugs.Hmac do
 
   @schemes [:webhook, :event, :app_proxy]
 
+  @signature_headers [webhook: "x-shopify-hmac-sha256", event: "shopify-hmac-sha256"]
+
   @type scheme :: :webhook | :event | :app_proxy
 
   @type reason ::
@@ -74,6 +76,18 @@ defmodule ExShopifyApp.Plugs.Hmac do
         |> Conn.halt()
     end
   end
+
+  @doc """
+  Returns the request headers that carry the signature of a raw body.
+
+  ## Example
+
+      iex> ExShopifyApp.Plugs.Hmac.signature_headers()
+      ["x-shopify-hmac-sha256", "shopify-hmac-sha256"]
+
+  """
+  @spec signature_headers() :: [String.t()]
+  def signature_headers, do: Keyword.values(@signature_headers)
 
   @doc """
   Returns the scheme this plug verified the request with, or `nil` if it did not.
@@ -137,8 +151,10 @@ defmodule ExShopifyApp.Plugs.Hmac do
   end
 
   @spec verify(Conn.t(), scheme(), keyword()) :: :ok | {:error, reason()}
-  defp verify(%Conn{} = conn, :webhook, _opts), do: verify_body(conn, "x-shopify-hmac-sha256")
-  defp verify(%Conn{} = conn, :event, _opts), do: verify_body(conn, "shopify-hmac-sha256")
+  defp verify(%Conn{} = conn, :webhook, _opts),
+    do: verify_body(conn, @signature_headers[:webhook])
+
+  defp verify(%Conn{} = conn, :event, _opts), do: verify_body(conn, @signature_headers[:event])
 
   defp verify(%Conn{} = conn, :app_proxy, opts) do
     # Shopify signs the raw query: a repeated key is joined with "," and a key such as

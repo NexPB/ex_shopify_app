@@ -3,12 +3,11 @@ defmodule ExShopifyApp.Web.CacheBodyReader do
   Reads the body and puts the result in the `Conn`.
   """
 
+  alias ExShopifyApp.Plugs.Hmac
   alias Plug.Conn
 
   # There's no max body size for webhooks, so we'll set a default of 10MB
   @ten_mb 10_485_760
-
-  @signature_headers ["x-shopify-hmac-sha256", "shopify-hmac-sha256"]
 
   @doc """
   Read and "cache" the body.
@@ -33,6 +32,6 @@ defmodule ExShopifyApp.Web.CacheBodyReader do
   end
 
   defp signed_body?(%Conn{} = conn) do
-    Enum.any?(@signature_headers, &match?([_hmac], Conn.get_req_header(conn, &1)))
+    Enum.any?(Hmac.signature_headers(), &match?([_hmac], Conn.get_req_header(conn, &1)))
   end
 end
