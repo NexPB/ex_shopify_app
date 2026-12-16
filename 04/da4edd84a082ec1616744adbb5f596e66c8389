@@ -1,0 +1,23 @@
+lib/ex_shopify_app/plugs/hmac.ex
+  s_e6807414f0df09::t_81354e821c4b39 36,80,82-85,87-88
+  s_e6807414f0df09::t_76eda63f01e8f4 35,81,86,89-91,154-157
+lib/ex_shopify_app/web/body_reader.ex
+  s_e6807414f0df09::t_81354e821c4b39 6
+  s_e6807414f0df09::t_76eda63f01e8f4 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "04da4edd84a082ec1616744adbb5f596e66c8389",
+  "prompts": {},
+  "sessions": {
+    "s_e6807414f0df09": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3bd6c6b2-0f0b-48ba-b0d0-780a9a1496b7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "NexPB <1289189+NexPB@users.noreply.github.com>"
+    }
+  }
+}
