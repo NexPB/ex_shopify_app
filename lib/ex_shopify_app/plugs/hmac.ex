@@ -154,7 +154,8 @@ defmodule ExShopifyApp.Plugs.Hmac do
   defp verify(%Conn{} = conn, :webhook, _opts),
     do: verify_body(conn, @signature_headers[:webhook])
 
-  defp verify(%Conn{} = conn, :event, _opts), do: verify_body(conn, @signature_headers[:event])
+  defp verify(%Conn{} = conn, :event, _opts),
+    do: verify_body(conn, @signature_headers[:event])
 
   defp verify(%Conn{} = conn, :app_proxy, opts) do
     # Shopify signs the raw query: a repeated key is joined with "," and a key such as
