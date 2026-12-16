@@ -20,6 +20,31 @@ defmodule ExShopifyApp.Plugs.AssignShopTest do
       assert conn.assigns.authenticated_shop == %{shopify_domain: "acme.myshopify.com"}
     end
 
+    test "assigns the shop of a verified event" do
+      conn =
+        :post
+        |> conn("/events")
+        |> Conn.put_private(:ex_shopify_app_hmac, :event)
+        |> Conn.put_req_header("shopify-shop-domain", "acme.myshopify.com")
+        |> run(type: :header)
+
+      refute conn.halted
+      assert conn.assigns.shopify_domain == "acme.myshopify.com"
+    end
+
+    test "reads only the header of the verified scheme" do
+      for {scheme, header} <- [event: "x-shopify-shop-domain", webhook: "shopify-shop-domain"] do
+        conn =
+          :post
+          |> conn("/")
+          |> Conn.put_private(:ex_shopify_app_hmac, scheme)
+          |> Conn.put_req_header(header, "acme.myshopify.com")
+          |> run(type: :header)
+
+        assert_unauthorized(conn)
+      end
+    end
+
     test "rejects a request the Hmac plug did not verify" do
       conn =
         :post
@@ -105,7 +130,7 @@ defmodule ExShopifyApp.Plugs.AssignShopTest do
     end
 
     test "rejects a request the Hmac plug did not verify as a webhook" do
-      for scheme <- [nil, :app_proxy] do
+      for scheme <- [nil, :app_proxy, :event] do
         conn =
           :post
           |> conn("/flow", %{"shopify_domain" => "acme.myshopify.com"})

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0]
+
+### Added
+
+- `ExShopifyApp.Plugs.Hmac` takes `scheme: :event` to verify a Shopify
+  [Events](https://shopify.dev/docs/apps/build/events) delivery, which Shopify signs in
+  `shopify-hmac-sha256`. `ExShopifyApp.Web.CacheBodyReader` caches the body of these
+  deliveries, and `ExShopifyApp.Plugs.AssignShop` with `type: :header` reads their
+  `shopify-shop-domain` header.
+- `ExShopifyApp.Testing.put_event_headers/3` signs an Events delivery for a test.
+
 ## [2.3.0]
 
 ### Changed
@@ -259,7 +270,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release.
 
-[Unreleased]: https://github.com/NexPB/ex_shopify_app/compare/2.3.0...HEAD
+[Unreleased]: https://github.com/NexPB/ex_shopify_app/compare/2.4.0...HEAD
+[2.4.0]: https://github.com/NexPB/ex_shopify_app/compare/2.3.0...2.4.0
 [2.3.0]: https://github.com/NexPB/ex_shopify_app/compare/2.2.0...2.3.0
 [2.2.0]: https://github.com/NexPB/ex_shopify_app/compare/2.1.0...2.2.0
 [2.1.0]: https://github.com/NexPB/ex_shopify_app/compare/2.0.1...2.1.0

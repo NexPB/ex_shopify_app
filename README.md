@@ -14,7 +14,7 @@ Add `ex_shopify_app` to your dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:ex_shopify_app, "~> 2.3"}
+    {:ex_shopify_app, "~> 2.4"}
   ]
 end
 ```
@@ -216,7 +216,7 @@ Query the Storefront API server-side with the shop's offline access token. See
 
 ## Testing
 
-`ExShopifyApp.Testing` signs session tokens, webhooks and app proxy queries the way
+`ExShopifyApp.Testing` signs session tokens, webhooks, events and app proxy queries the way
 Shopify does, so your tests can send requests through the real plugs. See
 [docs/TESTING.md](docs/TESTING.md).
 

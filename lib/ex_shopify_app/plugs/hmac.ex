@@ -11,6 +11,9 @@ defmodule ExShopifyApp.Plugs.Hmac do
     * `:scheme` (required) - the signature the route accepts:
       * `:webhook` - the `x-shopify-hmac-sha256` header over the raw body, which
         `ExShopifyApp.Web.CacheBodyReader` must cache.
+      * `:event` - the `shopify-hmac-sha256` header of an
+        [Events](https://shopify.dev/docs/apps/build/events) delivery over the raw body,
+        which `ExShopifyApp.Web.CacheBodyReader` must cache.
       * `:app_proxy` - the `signature` query parameter over the other query parameters.
         Read a verified parameter with `fetch_signed_param/2`.
     * `:max_age` - for `:app_proxy`, the maximum difference in seconds between the
@@ -27,7 +30,11 @@ defmodule ExShopifyApp.Plugs.Hmac do
 
   require Logger
 
-  @schemes [:webhook, :app_proxy]
+  @schemes [:webhook, :event, :app_proxy]
+
+  @signature_headers [webhook: "x-shopify-hmac-sha256", event: "shopify-hmac-sha256"]
+
+  @type scheme :: :webhook | :event | :app_proxy
 
   @type reason ::
           :missing_signature
@@ -71,6 +78,18 @@ defmodule ExShopifyApp.Plugs.Hmac do
   end
 
   @doc """
+  Returns the request headers that carry the signature of a raw body.
+
+  ## Example
+
+      iex> ExShopifyApp.Plugs.Hmac.signature_headers()
+      ["x-shopify-hmac-sha256", "shopify-hmac-sha256"]
+
+  """
+  @spec signature_headers() :: [String.t()]
+  def signature_headers, do: Keyword.values(@signature_headers)
+
+  @doc """
   Returns the scheme this plug verified the request with, or `nil` if it did not.
 
   ## Example
@@ -79,7 +98,7 @@ defmodule ExShopifyApp.Plugs.Hmac do
       nil
 
   """
-  @spec verified_scheme(Conn.t()) :: :webhook | :app_proxy | nil
+  @spec verified_scheme(Conn.t()) :: scheme() | nil
   def verified_scheme(%Conn{} = conn), do: conn.private[:ex_shopify_app_hmac]
 
   @doc """
@@ -131,24 +150,12 @@ defmodule ExShopifyApp.Plugs.Hmac do
     end
   end
 
-  @spec verify(Conn.t(), :webhook | :app_proxy, keyword()) :: :ok | {:error, reason()}
-  defp verify(%Conn{} = conn, :webhook, _opts) do
-    case Conn.get_req_header(conn, "x-shopify-hmac-sha256") do
-      [signature] ->
-        case Map.fetch(conn.assigns, :raw_body) do
-          {:ok, body} -> check(body, signature, &Base.encode64/1)
-          # Plug.Parsers calls the body reader only for a content type that a parser
-          # accepts, so a request without one never caches its body.
-          :error -> {:error, :body_not_cached}
-        end
+  @spec verify(Conn.t(), scheme(), keyword()) :: :ok | {:error, reason()}
+  defp verify(%Conn{} = conn, :webhook, _opts),
+    do: verify_body(conn, @signature_headers[:webhook])
 
-      [] ->
-        {:error, :missing_signature}
-
-      _signatures ->
-        {:error, :repeated_signature}
-    end
-  end
+  defp verify(%Conn{} = conn, :event, _opts),
+    do: verify_body(conn, @signature_headers[:event])
 
   defp verify(%Conn{} = conn, :app_proxy, opts) do
     # Shopify signs the raw query: a repeated key is joined with "," and a key such as
@@ -174,6 +181,25 @@ defmodule ExShopifyApp.Plugs.Hmac do
         {:error, :missing_signature}
 
       {_signatures, _params} ->
+        {:error, :repeated_signature}
+    end
+  end
+
+  @spec verify_body(Conn.t(), String.t()) :: :ok | {:error, reason()}
+  defp verify_body(%Conn{} = conn, header) do
+    case Conn.get_req_header(conn, header) do
+      [signature] ->
+        case Map.fetch(conn.assigns, :raw_body) do
+          {:ok, body} -> check(body, signature, &Base.encode64/1)
+          # Plug.Parsers calls the body reader only for a content type that a parser
+          # accepts, so a request without one never caches its body.
+          :error -> {:error, :body_not_cached}
+        end
+
+      [] ->
+        {:error, :missing_signature}
+
+      _signatures ->
         {:error, :repeated_signature}
     end
   end

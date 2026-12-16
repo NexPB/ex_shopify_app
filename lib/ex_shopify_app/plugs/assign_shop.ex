@@ -10,8 +10,9 @@ defmodule ExShopifyApp.Plugs.AssignShop do
   - `:type` - Where to read the shop domain. Defaults to `:token`.
     - `:token` - the session token verified by `ExShopifyApp.Plugs.AdminAuth` or
       `ExShopifyApp.Plugs.ExtensionAuth`.
-    - `:header` - the `x-shopify-shop-domain` header. Requires `ExShopifyApp.Plugs.Hmac`
-      with `scheme: :webhook` earlier in the pipeline.
+    - `:header` - the `x-shopify-shop-domain` header of a webhook or the
+      `shopify-shop-domain` header of an event. Requires `ExShopifyApp.Plugs.Hmac` with
+      `scheme: :webhook` or `scheme: :event` earlier in the pipeline.
     - `:app_proxy` - the `shop` query parameter. Requires `ExShopifyApp.Plugs.Hmac` with
       `scheme: :app_proxy` earlier in the pipeline.
     - `:flow_action` - the `shopify_domain` body parameter of a Shopify Flow action.
@@ -45,10 +46,10 @@ defmodule ExShopifyApp.Plugs.AssignShop do
           Token.Plug.current_resource(conn)
 
         :header ->
-          # Shopify's webhook HMAC does not cover this header: a verified body rejects
-          # forged requests, not a replayed body sent with a different header.
-          with :webhook <- Hmac.verified_scheme(conn),
-               [shopify_domain] <- Conn.get_req_header(conn, "x-shopify-shop-domain") do
+          # Shopify's HMAC does not cover this header: a verified body rejects forged
+          # requests, not a replayed body sent with a different header.
+          with {:ok, header} <- shop_domain_header(Hmac.verified_scheme(conn)),
+               [shopify_domain] <- Conn.get_req_header(conn, header) do
             shopify_domain
           else
             _ -> nil
@@ -84,4 +85,8 @@ defmodule ExShopifyApp.Plugs.AssignShop do
       |> Conn.halt()
     end
   end
+
+  defp shop_domain_header(:webhook), do: {:ok, "x-shopify-shop-domain"}
+  defp shop_domain_header(:event), do: {:ok, "shopify-shop-domain"}
+  defp shop_domain_header(_scheme), do: :error
 end

@@ -23,6 +23,20 @@ defmodule ExShopifyApp.TestingTest do
     def shop(shopify_domain), do: %{shopify_domain: shopify_domain}
   end
 
+  defmodule EventPipeline do
+    use Plug.Builder
+
+    plug Plug.Parsers,
+      parsers: [:json],
+      json_decoder: JSON,
+      body_reader: {ExShopifyApp.Web.CacheBodyReader, :read_body, []}
+
+    plug Hmac, scheme: :event
+    plug AssignShop, type: :header, get_shop_by_domain: &__MODULE__.shop/1
+
+    def shop(shopify_domain), do: %{shopify_domain: shopify_domain}
+  end
+
   @domain "acme.myshopify.com"
 
   describe "admin_session_token/2" do
@@ -106,6 +120,39 @@ defmodule ExShopifyApp.TestingTest do
         |> conn("/webhooks", body)
         |> put_webhook_headers(body, shopify_domain: @domain, secret: "other-secret")
         |> WebhookPipeline.call([])
+
+      assert conn.status == 401
+    end
+  end
+
+  describe "put_event_headers/3" do
+    test "passes the Hmac plug and AssignShop through Plug.Parsers" do
+      body = JSON.encode!(%{"topic" => "Customer", "action" => "update"})
+
+      conn =
+        :post
+        |> conn("/events", body)
+        |> put_event_headers(body,
+          shopify_domain: @domain,
+          topic: "Customer",
+          action: "update",
+          handle: "customer-update"
+        )
+        |> EventPipeline.call([])
+
+      refute conn.halted
+      assert conn.assigns.shopify_domain == @domain
+      assert Conn.get_req_header(conn, "shopify-topic") == ["Customer"]
+      assert Conn.get_req_header(conn, "shopify-action") == ["update"]
+      assert Conn.get_req_header(conn, "shopify-handle") == ["customer-update"]
+    end
+
+    test "fails the Hmac plug when signed with another secret" do
+      conn =
+        :post
+        |> conn("/events", "{}")
+        |> put_event_headers("{}", shopify_domain: @domain, secret: "other-secret")
+        |> EventPipeline.call([])
 
       assert conn.status == 401
     end

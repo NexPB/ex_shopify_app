@@ -87,6 +87,32 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     end
   end
 
+  describe "scheme: :event" do
+    test "accepts a body signed in the shopify-hmac-sha256 header" do
+      conn = @body |> event_conn(webhook_signature(@body)) |> run(scheme: :event)
+
+      refute conn.halted
+      assert Hmac.verified_scheme(conn) == :event
+    end
+
+    test "rejects a body the header does not sign" do
+      {conn, log} =
+        with_log(fn ->
+          ~s({"id":2}) |> event_conn(webhook_signature(@body)) |> run(scheme: :event)
+        end)
+
+      assert_unauthorized(conn)
+      assert log =~ "Hmac rejected POST /events (scheme: event): invalid_signature"
+    end
+
+    test "rejects a webhook, and scheme: :webhook rejects an event" do
+      signature = webhook_signature(@body)
+
+      assert_unauthorized(:post |> webhook_conn(@body, signature) |> run(scheme: :event))
+      assert_unauthorized(@body |> event_conn(signature) |> run(scheme: :webhook))
+    end
+  end
+
   describe "scheme: :app_proxy" do
     test "accepts a query signed the way Shopify signs it" do
       conn = :get |> conn("/proxy?" <> app_proxy_query(now())) |> run(scheme: :app_proxy)
@@ -228,6 +254,13 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     method
     |> conn("/webhooks", body)
     |> Conn.put_req_header("x-shopify-hmac-sha256", signature)
+    |> Conn.assign(:raw_body, [body])
+  end
+
+  defp event_conn(body, signature) do
+    :post
+    |> conn("/events", body)
+    |> Conn.put_req_header("shopify-hmac-sha256", signature)
     |> Conn.assign(:raw_body, [body])
   end
 
