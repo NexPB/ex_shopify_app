@@ -1,0 +1,23 @@
+CHANGELOG.md
+  s_0c94b4b2a72462::t_2a12ff6248a6fd 10-11,273-274
+README.md
+  s_0c94b4b2a72462::t_41bb063a0e9547 17
+mix.exs
+  s_0c94b4b2a72462::t_c7250071369135 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "555a7324f320d64ef738d20757a8d9980ecd3829",
+  "prompts": {},
+  "sessions": {
+    "s_0c94b4b2a72462": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c1e09251-2fd3-4fc1-be1e-a75c19aa0bbc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "NexPB <1289189+NexPB@users.noreply.github.com>"
+    }
+  }
+}
