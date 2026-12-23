@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and 8 MB before. The docs show the parser options that accept an Events delivery of up to
   5 MB.
 
+### Security
+
+- `ExShopifyApp.Plugs.Hmac` with `scheme: :webhook` or `scheme: :event` rejects a body
+  that does not start with `{`, as
+  [Shopify requires](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries).
+- `ExShopifyApp.Plugs.Hmac` with `scheme: :app_proxy` rejects a query whose signed
+  message is
+  [ambiguous](https://shopify.dev/docs/apps/build/online-store/app-proxies/authenticate-app-proxies),
+  repeats a parameter that Shopify adds, or contains `&timestamp=`.
+
 ## [2.4.0]
 
 ### Added

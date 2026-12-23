@@ -10,12 +10,13 @@ defmodule ExShopifyApp.Plugs.Hmac do
 
     * `:scheme` (required) - the signature the route accepts:
       * `:webhook` - the `x-shopify-hmac-sha256` header over the raw body, which
-        `ExShopifyApp.Web.CacheBodyReader` must cache.
+        `ExShopifyApp.Web.CacheBodyReader` must cache. The body must start with `{`.
       * `:event` - the `shopify-hmac-sha256` header of an
         [Events](https://shopify.dev/docs/apps/build/events) delivery over the raw body,
-        which `ExShopifyApp.Web.CacheBodyReader` must cache.
+        which `ExShopifyApp.Web.CacheBodyReader` must cache. The body must start with `{`.
       * `:app_proxy` - the `signature` query parameter over the other query parameters.
-        Read a verified parameter with `fetch_signed_param/2`.
+        Read a verified parameter with `fetch_signed_param/2`. A query whose signed
+        message can be read in more than one way is rejected.
     * `:max_age` - for `:app_proxy`, the maximum difference in seconds between the
       `timestamp` query parameter and now. Defaults to `300`.
 
@@ -23,7 +24,10 @@ defmodule ExShopifyApp.Plugs.Hmac do
 
       plug ExShopifyApp.Plugs.Hmac, scheme: :webhook
 
+  A webhook or event signature covers only the body. Read the payload from
+  `conn.body_params`: `conn.params` also has the unsigned query parameters.
   """
+  alias ExShopifyApp.Shop
   alias Plug.Conn
 
   import ExShopifyApp, only: [verifying_secrets: 0]
@@ -34,13 +38,18 @@ defmodule ExShopifyApp.Plugs.Hmac do
 
   @signature_headers [webhook: "x-shopify-hmac-sha256", event: "shopify-hmac-sha256"]
 
+  # The parameters Shopify adds to an app proxy request, in the order it signs them.
+  @shopify_params ~w(logged_in_customer_id path_prefix shop timestamp)
+
   @type scheme :: :webhook | :event | :app_proxy
 
   @type reason ::
           :missing_signature
           | :repeated_signature
           | :body_not_cached
+          | :invalid_body
           | :invalid_timestamp
+          | :ambiguous_params
           | :invalid_signature
 
   def init(opts) do
@@ -167,14 +176,16 @@ defmodule ExShopifyApp.Plugs.Hmac do
 
     case Map.pop(params, "signature") do
       {[signature], params} ->
-        if fresh?(params, Keyword.fetch!(opts, :max_age)) do
+        message =
           params
           |> Enum.map(fn {key, values} -> "#{key}=#{Enum.join(values, ",")}" end)
           |> Enum.sort()
           |> Enum.join()
-          |> check(signature, &Base.encode16(&1, case: :lower))
-        else
-          {:error, :invalid_timestamp}
+
+        cond do
+          not fresh?(params, Keyword.fetch!(opts, :max_age)) -> {:error, :invalid_timestamp}
+          not unambiguous?(message, params) -> {:error, :ambiguous_params}
+          true -> check(message, signature, &Base.encode16(&1, case: :lower))
         end
 
       {nil, _params} ->
@@ -190,7 +201,7 @@ defmodule ExShopifyApp.Plugs.Hmac do
     case Conn.get_req_header(conn, header) do
       [signature] ->
         case Map.fetch(conn.assigns, :raw_body) do
-          {:ok, body} -> check(body, signature, &Base.encode64/1)
+          {:ok, body} -> verify_json_body(IO.iodata_to_binary(body), signature)
           # Plug.Parsers calls the body reader only for a content type that a parser
           # accepts, so a request without one never caches its body.
           :error -> {:error, :body_not_cached}
@@ -202,6 +213,47 @@ defmodule ExShopifyApp.Plugs.Hmac do
       _signatures ->
         {:error, :repeated_signature}
     end
+  end
+
+  # The same secret signs app URLs and app proxy queries. Their sorted parameters put
+  # `shop` or an earlier key first, so those messages can't start with "{". One that
+  # starts with a space can still be valid JSON.
+  defp verify_json_body("{" <> _ = body, signature),
+    do: check(body, signature, &Base.encode64/1)
+
+  defp verify_json_body(_body, _signature), do: {:error, :invalid_body}
+
+  # The message has no separators, so the text of one parameter can pass for another.
+  # The same secret signs app URLs, joined with "&". They always contain "&timestamp=".
+  # https://shopify.dev/docs/apps/build/online-store/app-proxies/authenticate-app-proxies#reject-ambiguous-signed-strings
+  defp unambiguous?(message, params) do
+    {present, missing} = Enum.split_with(@shopify_params, &is_map_key(params, &1))
+
+    Enum.all?(present, &match?([_value], params[&1])) and
+      not Enum.any?(missing, &String.contains?(message, &1 <> "=")) and
+      count_readings(message, present, params) == 1 and
+      not String.contains?(message, "&timestamp=")
+  end
+
+  # Counts the ways to find the `present` names in the message, in order.
+  defp count_readings(message, present, params) do
+    names =
+      if match?(%{"shop" => [_]}, params) and Shop.valid_domain?(hd(params["shop"])) do
+        ~r/logged_in_customer_id(?==)|path_prefix(?==)|shop(?==[a-zA-Z0-9][a-zA-Z0-9-]*\.myshopify\.com)|timestamp(?==)/
+      else
+        ~r/logged_in_customer_id(?==)|path_prefix(?==)|shop(?==)|timestamp(?==)/
+      end
+
+    readings =
+      names
+      |> Regex.scan(message)
+      |> Enum.reduce(%{0 => 1}, fn [name], readings ->
+        position = Enum.find_index(present, &(&1 == name)) + 1
+        added = Map.get(readings, position - 1, 0)
+        Map.update(readings, position, added, &(&1 + added))
+      end)
+
+    Map.get(readings, length(present), 0)
   end
 
   defp fresh?(%{"timestamp" => [timestamp]}, max_age) do
