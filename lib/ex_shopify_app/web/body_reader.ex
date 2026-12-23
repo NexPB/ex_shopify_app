@@ -1,20 +1,40 @@
 defmodule ExShopifyApp.Web.CacheBodyReader do
   @moduledoc """
   Reads the body and puts the result in the `Conn`.
+
+  ## Example
+
+      plug Plug.Parsers,
+        parsers: [
+          :urlencoded,
+          {:json, length: 10_485_760, max_parse_heap_size: 16_000_000}
+        ],
+        pass: ["*/*"],
+        json_decoder: JSON,
+        body_reader: {ExShopifyApp.Web.CacheBodyReader, :read_body, []}
+
+  Set `:length`. From Plug 1.21, `Plug.Parsers.JSON` limits a body to 1 MB by default, and
+  Shopify sends [Events deliveries](https://shopify.dev/docs/apps/build/events/delivery-structure)
+  of up to 5 MB. Shopify documents no maximum for a webhook.
+
+  `:max_parse_heap_size` limits the memory to decode a body, in words. The default of
+  `Plug.Parsers.JSON` can reject a body below `:length`.
+
+  Both options apply to every JSON request that this `Plug.Parsers` reads.
   """
 
   alias ExShopifyApp.Plugs.Hmac
   alias Plug.Conn
 
-  # There's no max body size for webhooks, so we'll set a default of 10MB
+  # Shopify documents no maximum size for a webhook body.
   @ten_mb 10_485_760
 
   @doc """
   Read and "cache" the body.
   Store the body in the `assigns` under the `:raw_body` key.
 
-  For a webhook or an event, `:length` defaults to 10 MB; a `:length` given to `Plug.Parsers`
-  overrides it. Returns `{:more, partial, conn}` without caching it when the body exceeds
+  For a webhook or an event, `:length` defaults to 10 MB when `opts` has none. From Plug 1.21,
+  `Plug.Parsers` always gives one. Returns `{:more, partial, conn}` without caching it when the body exceeds
   `:length`; `Plug.Parsers` then raises `Plug.Parsers.RequestTooLargeError` (413).
   """
   def read_body(%Conn{} = conn, opts) do
