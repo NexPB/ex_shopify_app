@@ -139,7 +139,8 @@ plug Plug.Parsers,
   length: 8_000_000
 ```
 
-`:length` also replaces the 10 MB default for webhook bodies.
+`:length` also limits webhook bodies. Up to 2.4.0, they have a default limit of 10 MB; later
+versions use the default of `Plug.Parsers`.
 
 ## `ExShopifyApp.Plugs.AllowIframe` keeps the existing `content-security-policy`
 

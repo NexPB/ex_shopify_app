@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `ExShopifyApp.Web.CacheBodyReader` no longer sets its own 10 MB limit for a webhook or
+  an event. The `:length` of `Plug.Parsers` applies, which is 1 MB for JSON from Plug 1.21
+  and 8 MB before. The docs show the parser options that accept an Events delivery of up to
+  5 MB.
+
 ## [2.4.0]
 
 ### Added

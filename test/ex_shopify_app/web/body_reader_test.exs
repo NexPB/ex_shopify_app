@@ -13,11 +13,13 @@ defmodule ExShopifyApp.Web.CacheBodyReaderTest do
   end
 
   defp parse(conn, opts \\ []) do
-    opts =
-      Plug.Parsers.init(
-        [parsers: [:json], json_decoder: JSON, body_reader: {CacheBodyReader, :read_body, []}] ++
-          opts
-      )
+    defaults = [
+      parsers: [:json],
+      json_decoder: JSON,
+      body_reader: {CacheBodyReader, :read_body, []}
+    ]
+
+    opts = defaults |> Keyword.merge(opts) |> Plug.Parsers.init()
 
     Plug.Parsers.call(conn, opts)
   end
@@ -37,6 +39,26 @@ defmodule ExShopifyApp.Web.CacheBodyReaderTest do
       |> parse()
 
     assert conn.assigns.raw_body == [~s({"topic":"Customer"})]
+  end
+
+  test "caches a 5 MB event with the documented parser options" do
+    variant = JSON.encode!(%{id: 1, title: "Small / Blue", price: "29.99", option3: nil})
+    variants = List.duplicate(variant, div(5_000_000, byte_size(variant) + 1))
+    body = ~s({"variants":[#{Enum.join(variants, ",")}]})
+
+    conn =
+      conn(:post, "/events", body)
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("shopify-hmac-sha256", "hmac")
+      |> parse(parsers: [{:json, length: 5_242_880, max_parse_heap_size: 16_000_000}])
+
+    assert IO.iodata_to_binary(conn.assigns.raw_body) == body
+  end
+
+  test "applies the default limit of Plug.Parsers to a webhook body" do
+    body = JSON.encode!(%{title: String.duplicate("a", 9_000_000)})
+
+    assert_raise Plug.Parsers.RequestTooLargeError, fn -> parse(webhook(body)) end
   end
 
   test "raises RequestTooLargeError for a webhook body over the limit" do
