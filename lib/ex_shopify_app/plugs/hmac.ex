@@ -10,15 +10,19 @@ defmodule ExShopifyApp.Plugs.Hmac do
 
     * `:scheme` (required) - the signature the route accepts:
       * `:webhook` - the `x-shopify-hmac-sha256` header over the raw body, which
-        `ExShopifyApp.Web.CacheBodyReader` must cache. The body must start with `{`.
+        `ExShopifyApp.Web.CacheBodyReader` must cache. The body must be a JSON object that
+        starts with `{`.
       * `:event` - the `shopify-hmac-sha256` header of an
         [Events](https://shopify.dev/docs/apps/build/events) delivery over the raw body,
-        which `ExShopifyApp.Web.CacheBodyReader` must cache. The body must start with `{`.
+        which `ExShopifyApp.Web.CacheBodyReader` must cache. The body must be a JSON
+        object that starts with `{`.
       * `:app_proxy` - the `signature` query parameter over the other query parameters.
         Read a verified parameter with `fetch_signed_param/2`. A query whose signed
-        message can be read in more than one way is rejected.
+        message can be read in more than one way is rejected, as is one without a
+        `{shop}.myshopify.com` `shop` or with a `logged_in_customer_id` that is not
+        empty or digits.
     * `:max_age` - for `:app_proxy`, the maximum difference in seconds between the
-      `timestamp` query parameter and now. Defaults to `300`.
+      `timestamp` query parameter and now. Defaults to `90`.
 
   ## Example
 
@@ -50,12 +54,14 @@ defmodule ExShopifyApp.Plugs.Hmac do
           | :invalid_body
           | :invalid_timestamp
           | :ambiguous_params
+          | :invalid_shop
+          | :invalid_customer_id
           | :invalid_signature
 
   def init(opts) do
     case Keyword.get(opts, :scheme) do
       scheme when scheme in @schemes ->
-        Keyword.put_new(opts, :max_age, 300)
+        Keyword.put_new(opts, :max_age, 90)
 
       scheme ->
         raise ArgumentError,
@@ -182,9 +188,16 @@ defmodule ExShopifyApp.Plugs.Hmac do
           |> Enum.sort()
           |> Enum.join()
 
+        [shop | _] = Map.get(params, "shop", [nil])
+        [customer_id | _] = Map.get(params, "logged_in_customer_id", [""])
+
+        # The message does not mark where a value ends, so a signed value can run into
+        # the next parameter. The shop and the customer ID must have Shopify's format.
         cond do
           not fresh?(params, Keyword.fetch!(opts, :max_age)) -> {:error, :invalid_timestamp}
           not unambiguous?(message, params) -> {:error, :ambiguous_params}
+          not Shop.valid_domain?(shop) -> {:error, :invalid_shop}
+          not Regex.match?(~r/\A[0-9]*\z/, customer_id) -> {:error, :invalid_customer_id}
           true -> check(message, signature, &Base.encode16(&1, case: :lower))
         end
 
@@ -218,8 +231,14 @@ defmodule ExShopifyApp.Plugs.Hmac do
   # The same secret signs app URLs and app proxy queries. Their sorted parameters put
   # `shop` or an earlier key first, so those messages can't start with "{". One that
   # starts with a space can still be valid JSON.
-  defp verify_json_body("{" <> _ = body, signature),
-    do: check(body, signature, &Base.encode64/1)
+  defp verify_json_body("{" <> _ = body, signature) do
+    with :ok <- check(body, signature, &Base.encode64/1) do
+      case JSON.decode(body) do
+        {:ok, _object} -> :ok
+        {:error, _reason} -> {:error, :invalid_body}
+      end
+    end
+  end
 
   defp verify_json_body(_body, _signature), do: {:error, :invalid_body}
 
@@ -257,10 +276,8 @@ defmodule ExShopifyApp.Plugs.Hmac do
   end
 
   defp fresh?(%{"timestamp" => [timestamp]}, max_age) do
-    case Integer.parse(timestamp) do
-      {seconds, ""} -> abs(System.system_time(:second) - seconds) <= max_age
-      _ -> false
-    end
+    Regex.match?(~r/\A[0-9]+\z/, timestamp) and
+      abs(System.system_time(:second) - String.to_integer(timestamp)) <= max_age
   end
 
   defp fresh?(_params, _max_age), do: false

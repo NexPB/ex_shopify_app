@@ -110,9 +110,31 @@ defmodule ExShopifyApp.Plugs.HmacTest do
       assert_unauthorized(conn)
       assert log =~ "invalid_body"
     end
+
+    test "rejects a signed body that is not a JSON object" do
+      for body <- [~s({oops), ~s({"id":1}x), "[1]", ""] do
+        {conn, log} =
+          with_log(fn ->
+            :post |> webhook_conn(body, webhook_signature(body)) |> run(scheme: :webhook)
+          end)
+
+        assert_unauthorized(conn)
+        assert log =~ "invalid_body"
+      end
+    end
   end
 
   describe "scheme: :event" do
+    test "rejects a signed body that is not a JSON object" do
+      for body <- [~s({oops), ~s({"id":1}x), "[1]", ""] do
+        {conn, log} =
+          with_log(fn -> body |> event_conn(webhook_signature(body)) |> run(scheme: :event) end)
+
+        assert_unauthorized(conn)
+        assert log =~ "invalid_body"
+      end
+    end
+
     test "accepts a body signed in the shopify-hmac-sha256 header" do
       conn = @body |> event_conn(webhook_signature(@body)) |> run(scheme: :event)
 
@@ -163,7 +185,7 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     end
 
     test "rejects a timestamp older than :max_age" do
-      query = app_proxy_query(now() - 301)
+      query = app_proxy_query(now() - 91)
 
       {conn, log} =
         with_log(fn -> :get |> conn("/proxy?" <> query) |> run(scheme: :app_proxy) end)
@@ -183,7 +205,7 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     end
 
     test "rejects a timestamp further than :max_age in the future" do
-      query = app_proxy_query(now() + 301)
+      query = app_proxy_query(now() + 95)
 
       assert_unauthorized(:get |> conn("/proxy?" <> query) |> run(scheme: :app_proxy))
     end
@@ -267,6 +289,53 @@ defmodule ExShopifyApp.Plugs.HmacTest do
       assert log =~ "ambiguous_params"
     end
 
+    test "rejects a signed shop that is not a {shop}.myshopify.com domain" do
+      for shop <- [
+            "foo",
+            "attacker.myshopify.coms",
+            "attacker.myshopify.comshp=@victim.myshopify.com",
+            "acme.myshopify.com/",
+            "acme.myshopify.com\n"
+          ] do
+        params = List.keyreplace(proxy_params(), "shop", 0, {"shop", shop})
+        {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+        assert_unauthorized(conn)
+        assert log =~ "invalid_shop"
+      end
+    end
+
+    test "rejects a signed query without a shop" do
+      params = List.keydelete(proxy_params(), "shop", 0)
+      {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "invalid_shop"
+    end
+
+    test "accepts a logged_in_customer_id of digits and rejects any other text" do
+      key = "logged_in_customer_id"
+      customer = List.keyreplace(proxy_params(), key, 0, {key, "42"})
+
+      refute (customer |> signed_proxy_conn() |> run(scheme: :app_proxy)).halted
+
+      for id <- ["m=42", "42x", "-42", "42\n"] do
+        params = List.keyreplace(proxy_params(), key, 0, {key, id})
+        {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+        assert_unauthorized(conn)
+        assert log =~ "invalid_customer_id"
+      end
+    end
+
+    test "rejects a signed timestamp with a sign" do
+      params = List.keyreplace(proxy_params(), "timestamp", 0, {"timestamp", "+#{now()}"})
+      {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "invalid_timestamp"
+    end
+
     test "rejects a valid webhook header" do
       conn = :post |> webhook_conn(@body, webhook_signature(@body)) |> run(scheme: :app_proxy)
 
@@ -339,7 +408,7 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     end
 
     test "returns nil for a request the plug rejected" do
-      conn = :get |> conn("/proxy?" <> app_proxy_query(now() - 301))
+      conn = :get |> conn("/proxy?" <> app_proxy_query(now() - 91))
 
       {conn, _log} = with_log(fn -> run(conn, scheme: :app_proxy) end)
 

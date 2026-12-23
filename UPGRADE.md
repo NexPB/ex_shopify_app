@@ -44,7 +44,7 @@ A route that receives both webhooks and app proxy requests must be split into tw
 pipelines.
 
 `scheme: :app_proxy` responds `401` when the `timestamp` query parameter is missing
-or more than 300 seconds from now. Set `:max_age` to change the limit:
+or more than 90 seconds from now (300 up to 2.4.0). Set `:max_age` to change the limit:
 
 ```elixir
 plug ExShopifyApp.Plugs.Hmac, scheme: :app_proxy, max_age: 600

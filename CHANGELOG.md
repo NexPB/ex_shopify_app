@@ -17,12 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - `ExShopifyApp.Plugs.Hmac` with `scheme: :webhook` or `scheme: :event` rejects a body
-  that does not start with `{`, as
+  that is not a JSON object starting with `{`, as
   [Shopify requires](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries).
 - `ExShopifyApp.Plugs.Hmac` with `scheme: :app_proxy` rejects a query whose signed
   message is
   [ambiguous](https://shopify.dev/docs/apps/build/online-store/app-proxies/authenticate-app-proxies),
-  repeats a parameter that Shopify adds, or contains `&timestamp=`.
+  repeats a parameter that Shopify adds, or contains `&timestamp=`. It also rejects a
+  `shop` that is missing or not a `{shop}.myshopify.com` domain, and a
+  `logged_in_customer_id` that is not empty or digits.
+- The default `:max_age` of `ExShopifyApp.Plugs.Hmac` is now 90 seconds, as Shopify
+  requires. It was 300.
 
 ## [2.4.0]
 
