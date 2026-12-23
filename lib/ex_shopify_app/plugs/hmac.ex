@@ -123,9 +123,9 @@ defmodule ExShopifyApp.Plugs.Hmac do
   Returns `:error` when `key` is missing or repeated. Shopify sends
   `logged_in_customer_id` with an empty value when no customer is logged in.
 
-  A client that reads the signed query string can change the values this function
-  returns, so never send that query string back in a response, a redirect or a log
-  the client can read.
+  A client that reads the signed query string can send it again until `:max_age`, and can
+  change values other than `shop` and `logged_in_customer_id`. Never send that query string
+  back in a response, a redirect or a log the client can read.
 
   Raises `ArgumentError` when this plug did not verify the request with
   `scheme: :app_proxy`, or when `key` is `"signature"`. A plug that also runs on
@@ -167,11 +167,13 @@ defmodule ExShopifyApp.Plugs.Hmac do
   end
 
   @spec verify(Conn.t(), scheme(), keyword()) :: :ok | {:error, reason()}
-  defp verify(%Conn{} = conn, :webhook, _opts),
-    do: verify_body(conn, @signature_headers[:webhook])
+  defp verify(%Conn{} = conn, :webhook, _opts) do
+    verify_body(conn, @signature_headers[:webhook])
+  end
 
-  defp verify(%Conn{} = conn, :event, _opts),
-    do: verify_body(conn, @signature_headers[:event])
+  defp verify(%Conn{} = conn, :event, _opts) do
+    verify_body(conn, @signature_headers[:event])
+  end
 
   defp verify(%Conn{} = conn, :app_proxy, opts) do
     # Shopify signs the raw query: a repeated key is joined with "," and a key such as
@@ -189,14 +191,26 @@ defmodule ExShopifyApp.Plugs.Hmac do
           |> Enum.sort()
           |> Enum.join()
 
+        max_age = Keyword.fetch!(opts, :max_age)
+
+        fresh? =
+          case params do
+            %{"timestamp" => [timestamp]} ->
+              Regex.match?(~r/\A[0-9]+\z/, timestamp) and
+                abs(System.system_time(:second) - String.to_integer(timestamp)) <= max_age
+
+            _ ->
+              false
+          end
+
         [shop | _] = Map.get(params, "shop", [nil])
         [customer_id | _] = Map.get(params, "logged_in_customer_id", [""])
 
         # The message does not mark where a value ends, so a signed value can run into
         # the next parameter. The shop and the customer ID must have Shopify's format.
         cond do
-          not fresh?(params, Keyword.fetch!(opts, :max_age)) -> {:error, :invalid_timestamp}
-          not unambiguous?(message, params) -> {:error, :ambiguous_params}
+          not fresh? -> {:error, :invalid_timestamp}
+          not unambiguous?(message, params, shop) -> {:error, :ambiguous_params}
           not Shop.valid_domain?(shop) -> {:error, :invalid_shop}
           not Regex.match?(~r/\A[0-9]*\z/, customer_id) -> {:error, :invalid_customer_id}
           true -> check(message, signature, &Base.encode16(&1, case: :lower))
@@ -244,44 +258,33 @@ defmodule ExShopifyApp.Plugs.Hmac do
   end
 
   # The message has no separators, so the text of one parameter can pass for another.
-  # The same secret signs app URLs, joined with "&". They always contain "&timestamp=".
   # https://shopify.dev/docs/apps/build/online-store/app-proxies/authenticate-app-proxies#reject-ambiguous-signed-strings
-  defp unambiguous?(message, params) do
+  defp unambiguous?(message, params, shop) do
     {present, missing} = Enum.split_with(@shopify_params, &is_map_key(params, &1))
+    valid_shop? = Shop.valid_domain?(shop)
 
-    shop_value =
-      if Shop.valid_domain?(List.first(params["shop"] || [])) do
-        "[a-zA-Z0-9][a-zA-Z0-9-]*\\.myshopify\\.com"
-      else
-        ""
-      end
-
-    names = ~r/(?:logged_in_customer_id|path_prefix|timestamp)(?==)|shop(?==#{shop_value})/
+    names =
+      Enum.map_join(present, "|", fn
+        "shop" when valid_shop? -> "shop(?==[a-zA-Z0-9][a-zA-Z0-9-]*\\.myshopify\\.com)"
+        name -> name <> "(?==)"
+      end)
 
     # Maps a count of `present` names to the number of ways to find them in order.
-    count_readings = fn ->
-      names
+    readings =
+      ~r/#{names}/
       |> Regex.scan(message)
       |> Enum.reduce(%{0 => 1}, fn [name], readings ->
         position = Enum.find_index(present, &(&1 == name)) + 1
         added = Map.get(readings, position - 1, 0)
         Map.update(readings, position, added, &(&1 + added))
       end)
-      |> Map.get(length(present), 0)
-    end
 
+    # The same secret signs app URLs, joined with "&". They always contain "&timestamp=".
     Enum.all?(present, &match?([_value], params[&1])) and
       not Enum.any?(missing, &String.contains?(message, &1 <> "=")) and
-      count_readings.() == 1 and
+      readings[length(present)] == 1 and
       not String.contains?(message, "&timestamp=")
   end
-
-  defp fresh?(%{"timestamp" => [timestamp]}, max_age) do
-    Regex.match?(~r/\A[0-9]+\z/, timestamp) and
-      abs(System.system_time(:second) - String.to_integer(timestamp)) <= max_age
-  end
-
-  defp fresh?(_params, _max_age), do: false
 
   @spec check(iodata(), String.t(), (binary() -> String.t())) ::
           :ok | {:error, :invalid_signature}
@@ -294,6 +297,10 @@ defmodule ExShopifyApp.Plugs.Hmac do
         |> Plug.Crypto.secure_compare(signature)
       end)
 
-    if signed?, do: :ok, else: {:error, :invalid_signature}
+    if signed? do
+      :ok
+    else
+      {:error, :invalid_signature}
+    end
   end
 end
