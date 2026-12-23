@@ -20,7 +20,8 @@ defmodule ExShopifyApp.Plugs.Hmac do
         Read a verified parameter with `fetch_signed_param/2`. A query whose signed
         message can be read in more than one way is rejected, as is one without a
         `{shop}.myshopify.com` `shop` or with a `logged_in_customer_id` that is not
-        empty or digits.
+        empty or digits. A query with `&timestamp=` in a decoded parameter value, such as
+        a return URL, is also rejected.
     * `:max_age` - for `:app_proxy`, the maximum difference in seconds between the
       `timestamp` query parameter and now. Defaults to `90`.
 
@@ -214,10 +215,24 @@ defmodule ExShopifyApp.Plugs.Hmac do
     case Conn.get_req_header(conn, header) do
       [signature] ->
         case Map.fetch(conn.assigns, :raw_body) do
-          {:ok, body} -> verify_json_body(IO.iodata_to_binary(body), signature)
+          {:ok, body} ->
+            body = IO.iodata_to_binary(body)
+
+            # The same secret signs app URLs and app proxy queries. Their messages can't
+            # start with "{", but one that starts with a space can be valid JSON.
+            with true <- String.starts_with?(body, "{"),
+                 :ok <- check(body, signature, &Base.encode64/1),
+                 {:ok, _object} <- JSON.decode(body) do
+              :ok
+            else
+              {:error, :invalid_signature} = error -> error
+              _ -> {:error, :invalid_body}
+            end
+
           # Plug.Parsers calls the body reader only for a content type that a parser
           # accepts, so a request without one never caches its body.
-          :error -> {:error, :body_not_cached}
+          :error ->
+            {:error, :body_not_cached}
         end
 
       [] ->
@@ -228,42 +243,23 @@ defmodule ExShopifyApp.Plugs.Hmac do
     end
   end
 
-  # The same secret signs app URLs and app proxy queries. Their sorted parameters put
-  # `shop` or an earlier key first, so those messages can't start with "{". One that
-  # starts with a space can still be valid JSON.
-  defp verify_json_body("{" <> _ = body, signature) do
-    with :ok <- check(body, signature, &Base.encode64/1) do
-      case JSON.decode(body) do
-        {:ok, _object} -> :ok
-        {:error, _reason} -> {:error, :invalid_body}
-      end
-    end
-  end
-
-  defp verify_json_body(_body, _signature), do: {:error, :invalid_body}
-
   # The message has no separators, so the text of one parameter can pass for another.
   # The same secret signs app URLs, joined with "&". They always contain "&timestamp=".
   # https://shopify.dev/docs/apps/build/online-store/app-proxies/authenticate-app-proxies#reject-ambiguous-signed-strings
   defp unambiguous?(message, params) do
     {present, missing} = Enum.split_with(@shopify_params, &is_map_key(params, &1))
 
-    Enum.all?(present, &match?([_value], params[&1])) and
-      not Enum.any?(missing, &String.contains?(message, &1 <> "=")) and
-      count_readings(message, present, params) == 1 and
-      not String.contains?(message, "&timestamp=")
-  end
-
-  # Counts the ways to find the `present` names in the message, in order.
-  defp count_readings(message, present, params) do
-    names =
-      if match?(%{"shop" => [_]}, params) and Shop.valid_domain?(hd(params["shop"])) do
-        ~r/logged_in_customer_id(?==)|path_prefix(?==)|shop(?==[a-zA-Z0-9][a-zA-Z0-9-]*\.myshopify\.com)|timestamp(?==)/
+    shop_value =
+      if Shop.valid_domain?(List.first(params["shop"] || [])) do
+        "[a-zA-Z0-9][a-zA-Z0-9-]*\\.myshopify\\.com"
       else
-        ~r/logged_in_customer_id(?==)|path_prefix(?==)|shop(?==)|timestamp(?==)/
+        ""
       end
 
-    readings =
+    names = ~r/(?:logged_in_customer_id|path_prefix|timestamp)(?==)|shop(?==#{shop_value})/
+
+    # Maps a count of `present` names to the number of ways to find them in order.
+    count_readings = fn ->
       names
       |> Regex.scan(message)
       |> Enum.reduce(%{0 => 1}, fn [name], readings ->
@@ -271,8 +267,13 @@ defmodule ExShopifyApp.Plugs.Hmac do
         added = Map.get(readings, position - 1, 0)
         Map.update(readings, position, added, &(&1 + added))
       end)
+      |> Map.get(length(present), 0)
+    end
 
-    Map.get(readings, length(present), 0)
+    Enum.all?(present, &match?([_value], params[&1])) and
+      not Enum.any?(missing, &String.contains?(message, &1 <> "=")) and
+      count_readings.() == 1 and
+      not String.contains?(message, "&timestamp=")
   end
 
   defp fresh?(%{"timestamp" => [timestamp]}, max_age) do
