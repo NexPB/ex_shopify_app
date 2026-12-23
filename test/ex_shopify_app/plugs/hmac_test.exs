@@ -85,9 +85,56 @@ defmodule ExShopifyApp.Plugs.HmacTest do
 
       assert_unauthorized(conn)
     end
+
+    test "rejects a signed body that is an app URL query" do
+      body = "embedded=1&shop=acme.myshopify.com&timestamp=#{now()}"
+
+      {conn, log} =
+        with_log(fn ->
+          :post |> webhook_conn(body, webhook_signature(body)) |> run(scheme: :webhook)
+        end)
+
+      assert_unauthorized(conn)
+      assert log =~ "invalid_body"
+    end
+
+    test "rejects a signed app URL query that is also valid JSON" do
+      body = ~s( {"id":1,"x":"=&shop=acme.myshopify.com&timestamp=#{now()}&zz="})
+      assert {:ok, %{"id" => 1}} = JSON.decode(body)
+
+      {conn, log} =
+        with_log(fn ->
+          :post |> webhook_conn(body, webhook_signature(body)) |> run(scheme: :webhook)
+        end)
+
+      assert_unauthorized(conn)
+      assert log =~ "invalid_body"
+    end
+
+    test "rejects a signed body that is not a JSON object" do
+      Enum.each([~s({oops), ~s({"id":1}x), "[1]", ""], fn body ->
+        {conn, log} =
+          with_log(fn ->
+            :post |> webhook_conn(body, webhook_signature(body)) |> run(scheme: :webhook)
+          end)
+
+        assert_unauthorized(conn)
+        assert log =~ "invalid_body"
+      end)
+    end
   end
 
   describe "scheme: :event" do
+    test "rejects a signed body that is not a JSON object" do
+      Enum.each([~s({oops), ~s({"id":1}x), "[1]", ""], fn body ->
+        {conn, log} =
+          with_log(fn -> body |> event_conn(webhook_signature(body)) |> run(scheme: :event) end)
+
+        assert_unauthorized(conn)
+        assert log =~ "invalid_body"
+      end)
+    end
+
     test "accepts a body signed in the shopify-hmac-sha256 header" do
       conn = @body |> event_conn(webhook_signature(@body)) |> run(scheme: :event)
 
@@ -103,6 +150,16 @@ defmodule ExShopifyApp.Plugs.HmacTest do
 
       assert_unauthorized(conn)
       assert log =~ "Hmac rejected POST /events (scheme: event): invalid_signature"
+    end
+
+    test "rejects a signed body that is an app URL query" do
+      body = "embedded=1&shop=acme.myshopify.com&timestamp=#{now()}"
+
+      {conn, log} =
+        with_log(fn -> body |> event_conn(webhook_signature(body)) |> run(scheme: :event) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "invalid_body"
     end
 
     test "rejects a webhook, and scheme: :webhook rejects an event" do
@@ -128,7 +185,7 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     end
 
     test "rejects a timestamp older than :max_age" do
-      query = app_proxy_query(now() - 301)
+      query = app_proxy_query(now() - 91)
 
       {conn, log} =
         with_log(fn -> :get |> conn("/proxy?" <> query) |> run(scheme: :app_proxy) end)
@@ -148,7 +205,7 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     end
 
     test "rejects a timestamp further than :max_age in the future" do
-      query = app_proxy_query(now() + 301)
+      query = app_proxy_query(now() + 95)
 
       assert_unauthorized(:get |> conn("/proxy?" <> query) |> run(scheme: :app_proxy))
     end
@@ -164,6 +221,127 @@ defmodule ExShopifyApp.Plugs.HmacTest do
       query = "shop=acme.myshopify.com&signature=" <> hex_hmac("shop=acme.myshopify.com")
 
       assert_unauthorized(:get |> conn("/proxy?" <> query) |> run(scheme: :app_proxy))
+    end
+
+    test "rejects an app URL signature rearranged into a query for another shop" do
+      prefix = "1&shop=acme.myshopify.com&timestamp=#{now()}&z"
+
+      conn =
+        signed_proxy_conn([
+          {"embedded", prefix <> "z="},
+          {"logged_in_customer_id", "1"},
+          {"path_prefix", "/apps/reviews"},
+          {"shop", "other.myshopify.com"},
+          {"timestamp", "#{now()}"}
+        ])
+
+      {conn, log} = with_log(fn -> run(conn, scheme: :app_proxy) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "ambiguous_params"
+    end
+
+    # The examples of Shopify's "Reject ambiguous signed strings" section.
+    test "rejects an extra parameter that makes the message ambiguous" do
+      Enum.each([{"start_timestamp", "1"}, {"r", "1shop=b.myshopify.com"}], fn {key, value} ->
+        conn = signed_proxy_conn([{key, value} | proxy_params()])
+        {conn, log} = with_log(fn -> run(conn, scheme: :app_proxy) end)
+
+        assert_unauthorized(conn)
+        assert log =~ "ambiguous_params"
+      end)
+    end
+
+    test "accepts an extra parameter that leaves the message unambiguous" do
+      Enum.each(
+        [
+          {"r", "1shop=b"},
+          {"q", "workshop=woodworking"},
+          {"pet_shop", "1"},
+          {"customer_timestamp", "1"},
+          {"myshop", "1"},
+          {"shopper", "1"},
+          {"utm_campaign", "a&b"}
+        ],
+        fn {key, value} ->
+          conn = [{key, value} | proxy_params()] |> signed_proxy_conn() |> run(scheme: :app_proxy)
+
+          refute conn.halted, "rejected #{key}=#{value}"
+        end
+      )
+    end
+
+    test "rejects a missing Shopify parameter whose name is in another parameter" do
+      params = [
+        {"a", "logged_in_customer_id=1"},
+        {"shop", "acme.myshopify.com"},
+        {"timestamp", "#{now()}"}
+      ]
+
+      {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "ambiguous_params"
+    end
+
+    test "rejects a repeated Shopify parameter" do
+      conn = signed_proxy_conn([{"shop", "other.myshopify.com"} | proxy_params()])
+      {conn, log} = with_log(fn -> run(conn, scheme: :app_proxy) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "ambiguous_params"
+    end
+
+    test "rejects a signed shop that is not a {shop}.myshopify.com domain" do
+      Enum.each(
+        [
+          "foo",
+          "attacker.myshopify.coms",
+          "attacker.myshopify.comshp=@victim.myshopify.com",
+          "acme.myshopify.com/",
+          "acme.myshopify.com\n"
+        ],
+        fn shop ->
+          params = List.keyreplace(proxy_params(), "shop", 0, {"shop", shop})
+
+          {conn, log} =
+            with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+          assert_unauthorized(conn)
+          assert log =~ "invalid_shop"
+        end
+      )
+    end
+
+    test "rejects a signed query without a shop" do
+      params = List.keydelete(proxy_params(), "shop", 0)
+      {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "invalid_shop"
+    end
+
+    test "accepts a logged_in_customer_id of digits and rejects any other text" do
+      key = "logged_in_customer_id"
+      customer = List.keyreplace(proxy_params(), key, 0, {key, "42"})
+
+      refute (customer |> signed_proxy_conn() |> run(scheme: :app_proxy)).halted
+
+      Enum.each(["m=42", "42x", "-42", "42\n"], fn id ->
+        params = List.keyreplace(proxy_params(), key, 0, {key, id})
+        {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+        assert_unauthorized(conn)
+        assert log =~ "invalid_customer_id"
+      end)
+    end
+
+    test "rejects a signed timestamp with a sign" do
+      params = List.keyreplace(proxy_params(), "timestamp", 0, {"timestamp", "+#{now()}"})
+      {conn, log} = with_log(fn -> params |> signed_proxy_conn() |> run(scheme: :app_proxy) end)
+
+      assert_unauthorized(conn)
+      assert log =~ "invalid_timestamp"
     end
 
     test "rejects a valid webhook header" do
@@ -238,7 +416,7 @@ defmodule ExShopifyApp.Plugs.HmacTest do
     end
 
     test "returns nil for a request the plug rejected" do
-      conn = :get |> conn("/proxy?" <> app_proxy_query(now() - 301))
+      conn = :get |> conn("/proxy?" <> app_proxy_query(now() - 91))
 
       {conn, _log} = with_log(fn -> run(conn, scheme: :app_proxy) end)
 
@@ -276,6 +454,27 @@ defmodule ExShopifyApp.Plugs.HmacTest do
 
     "extra=1&extra=2&shop=acme.myshopify.com&logged_in_customer_id=" <>
       "&path_prefix=%2Fapps%2Fawesome_reviews&timestamp=#{timestamp}&signature=#{signature}"
+  end
+
+  defp proxy_params do
+    [
+      {"logged_in_customer_id", ""},
+      {"path_prefix", "/apps/awesome_reviews"},
+      {"shop", "acme.myshopify.com"},
+      {"timestamp", "#{now()}"}
+    ]
+  end
+
+  defp signed_proxy_conn(params) do
+    message =
+      params
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.map(fn {key, values} -> "#{key}=#{Enum.join(values, ",")}" end)
+      |> Enum.sort()
+      |> Enum.join()
+
+    query = URI.encode_query(params ++ [{"signature", hex_hmac(message)}])
+    conn(:get, "/proxy?" <> query)
   end
 
   defp hex_hmac(message), do: message |> hmac() |> Base.encode16(case: :lower)
