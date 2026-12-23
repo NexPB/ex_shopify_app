@@ -170,7 +170,8 @@ defmodule ExShopifyApp.Testing do
   `x-shopify-hmac-sha256`, and the headers that the options set.
 
   Send `body` unchanged as the request body, through a `Plug.Parsers` that reads it
-  with `ExShopifyApp.Web.CacheBodyReader`.
+  with `ExShopifyApp.Web.CacheBodyReader`. `ExShopifyApp.Plugs.Hmac` rejects a `body`
+  that is not a JSON object starting with `{`.
 
   ## Options
 
@@ -203,7 +204,8 @@ defmodule ExShopifyApp.Testing do
   `shopify-hmac-sha256`, and the headers that the options set.
 
   Send `body` unchanged as the request body, through a `Plug.Parsers` that reads it
-  with `ExShopifyApp.Web.CacheBodyReader`.
+  with `ExShopifyApp.Web.CacheBodyReader`. `ExShopifyApp.Plugs.Hmac` rejects a `body`
+  that is not a JSON object starting with `{`.
 
   ## Options
 
@@ -249,6 +251,10 @@ defmodule ExShopifyApp.Testing do
   `params` is a map or a list of pairs. A list value repeats its key, as Shopify sends
   `extra=1&extra=2`, and a map value encodes as `key[nested]=value`. Raises
   `ArgumentError` when `params` has a `shop`, `timestamp` or `signature` key.
+
+  `ExShopifyApp.Plugs.Hmac` rejects a `shopify_domain` that is not a
+  `{shop}.myshopify.com` domain and a `logged_in_customer_id` that is not empty or
+  digits, such as a GID.
 
   ## Options
 

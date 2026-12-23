@@ -126,6 +126,18 @@ defmodule ExShopifyApp.TestingTest do
   end
 
   describe "put_event_headers/3" do
+    test "passes the Hmac plug with an iodata body" do
+      body = JSON.encode_to_iodata!(%{"topic" => "Customer"})
+
+      conn =
+        :post
+        |> conn("/events", IO.iodata_to_binary(body))
+        |> put_event_headers(body, shopify_domain: @domain)
+        |> EventPipeline.call([])
+
+      refute conn.halted
+    end
+
     test "passes the Hmac plug and AssignShop through Plug.Parsers" do
       body = JSON.encode!(%{"topic" => "Customer", "action" => "update"})
 
@@ -196,6 +208,21 @@ defmodule ExShopifyApp.TestingTest do
       refute conn.halted
       assert conn.assigns.shopify_domain == @domain
       assert conn.query_params["filter"] == %{"tag" => "a b"}
+    end
+
+    test "passes the Hmac plug with the params that Shopify adds" do
+      Enum.each(["1", 1, "", nil], fn customer_id ->
+        query =
+          app_proxy_query(shop_domain(),
+            logged_in_customer_id: customer_id,
+            path_prefix: "/apps/awesome_reviews"
+          )
+
+        conn = :get |> conn("/proxy?" <> query) |> Hmac.call(Hmac.init(scheme: :app_proxy))
+
+        refute conn.halted
+        assert Hmac.fetch_signed_param(conn, "logged_in_customer_id") == {:ok, "#{customer_id}"}
+      end)
     end
 
     test "fails the Hmac plug without a timestamp" do

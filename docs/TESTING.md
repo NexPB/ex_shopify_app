@@ -64,7 +64,7 @@ admin_session_token(shop, claims: %{"dest" => nil})
 
 `ExShopifyApp.Testing.put_webhook_headers/3` puts `content-type`,
 `x-shopify-hmac-sha256` and, from the options, `x-shopify-shop-domain` and
-`x-shopify-topic`. Send the same body that you signed:
+`x-shopify-topic`. Send the same body that you signed. It must be a JSON object:
 
 ```elixir
 test "handles orders/create", %{conn: conn} do
@@ -122,6 +122,9 @@ test "renders the proxy page for a customer", %{conn: conn} do
   assert html_response(conn, 200)
 end
 ```
+
+`logged_in_customer_id` must be digits, as Shopify sends it, or empty for a customer who is
+not logged in. `ExShopifyApp.Plugs.Hmac` rejects a GID.
 
 A list value repeats its key and a map value encodes as `key[nested]=value`, as
 Shopify sends them. Use `:timestamp` to test the `:max_age` option of
